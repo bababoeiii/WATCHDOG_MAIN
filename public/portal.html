@@ -64,6 +64,10 @@ label.field input, label.field select { width: 100%; }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .err { color: var(--critical); font-size: 13.5px; margin: 8px 0 0; min-height: 1em; }
 .ok { color: var(--good); font-size: 13.5px; }
+.linkish { background: none; border: 0; padding: 0; color: var(--accent, inherit); text-decoration: underline; cursor: pointer; font: inherit; }
+.tablewrap { overflow-x: auto; margin-top: 8px; }
+table.ipw td, table.ipw th { white-space: nowrap; }
+table.ipw td.chg { font-weight: 600; color: var(--warning, inherit); }
 code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
 pre { background: var(--page); border-radius: 9px; padding: 10px; white-space: pre-wrap; word-break: break-all; margin: 6px 0; }
 .copy { position: relative; }
@@ -228,6 +232,7 @@ const S = {
   servers: new Map(), kinds: {}, mutedUntil: null, retention: 30,
   thresholds: {}, historyMinutes: 60, detail: null, history: new Map(), hover: null, access: null,
   main: null, mainMsg: "", newToken: null,
+  ipw: null, // IP watch of the open server: { server, status, records, keys: bool, error }
   events: [], filter: { server: "", kind: "" }, more: true, loading: false,
   accounts: null, accountServers: [], telegramOwners: [], editing: null, created: null,
   added: null, conn: "",
@@ -622,7 +627,7 @@ function renderServerDetail() {
     <div class="facts"><span>${esc(m.os || "")} ${esc(m.arch || "")}</span>${online ? `<span>Up ${fmtDur(m.uptime)}</span>` : ""}
       <span class="num">Updated ${s.last_seen ? fmtDur(nowS() - s.last_seen) + " ago" : "never"}</span>${s.version ? `<span class="num">v ${esc(s.version)}</span>` : ""}</div>
     </div>`;
-  if (S.me.is_owner) html += renderManage(s) + renderAccess(s);
+  if (S.me.is_owner) html += renderManage(s) + renderAccess(s) + renderIpWatch(s);
   if (!s.metrics) return html + `<div class="card muted">No report from this server yet.</div>`;
   if ((s.alerts || []).length) {
     html += `<div class="card">${s.alerts.map((a) => `<div class="chip" style="display:inline-block;margin:2px 4px 2px 0">⚠ ${esc(a.label)}${a.detail ? " · " + esc(a.detail) : ""} — ${Math.round(a.value)}${esc(a.unit || "")} · for ${fmtDur(nowS() - a.since)}</div>`).join("")}</div>`;
@@ -704,16 +709,71 @@ function renderAccess(s) {
       <button class="btn">Add</button></form>`
       : `<p class="small muted" style="margin:0">${A.assigned.length ? "Every staff and user account can see it." : "No staff or user accounts yet — create them under Accounts."}</p>`}</div>`;
 }
+/**
+ * Owners: IP watch. The sub server's addresses are stored encrypted; every look needs the key,
+ * which isn't stored anywhere (forgotten = the records are lost; Reset starts over).
+ */
+function renderIpWatch(s) {
+  const W = S.ipw && S.ipw.server === s.id ? S.ipw : null;
+  const head = `<h2>🔒 IP watch</h2>`;
+  if (!W || !W.status) return `<div class="card">${head}<p class="small muted">Loading…</p></div>`;
+  const st = W.status, min = st.min_key || 12;
+  const err = W.error ? `<p class="err">${esc(W.error)}</p>` : "";
+  if (!st.configured) {
+    return `<div class="card">${head}
+      <p class="small" style="margin:0 0 8px">Off. Choose a key to turn it on for every server: they then send their public and LAN IP addresses
+        encrypted whenever they change, and only this key opens them.</p>
+      <p class="small muted" style="margin:0 0 8px">The key is not stored anywhere. Keep it safe: without it the IP history can't be opened by anyone (Reset starts over, without the old history).</p>
+      <form id="f-ipw-setup" class="row"><input class="grow" type="password" name="key" placeholder="Key (${min}+ characters)" minlength="${min}" autocomplete="new-password" required>
+        <input class="grow" type="password" name="key2" placeholder="Same key again" autocomplete="new-password" required>
+        <button class="btn primary">Turn on</button></form>${err}</div>`;
+  }
+  let html = `<div class="card">${head}
+    <p class="small muted" style="margin:0 0 8px">${st.count ? `${st.count} record${st.count === 1 ? "" : "s"} · last change ${fmtTime(st.last)}` : "No records from this server yet (it sends them on its next report, from agent version with IP watch)."}</p>`;
+  if (W.records) {
+    const cell = (v, prev) => `<td class="num${prev !== undefined && v !== prev ? " chg" : ""}">${v ? esc(v) : `<span class="muted">—</span>`}</td>`;
+    const lanTxt = (r) => (r.lan || []).map((x) => `${x.addr} (${x.iface})`).join(", ");
+    html += `<div class="row" style="justify-content:space-between"><span class="ok small">Opened — it locks again when you leave this page.</span><button class="btn small" id="ipw-lock">🔒 Lock</button></div>
+      <div class="tablewrap"><table class="ipw"><tr><th>When</th><th>Public IPv4</th><th>Public IPv6</th><th>LAN</th></tr>
+      ${W.records.map((r, i) => {
+        const older = W.records[i + 1];
+        if (r.error) return `<tr><td class="num">${esc(fmtTime(r.ts))}</td><td colspan="3" class="muted">${esc(r.error)}</td></tr>`;
+        return `<tr><td class="num" title="${esc(new Date(r.ts * 1000).toLocaleString())}">${esc(fmtTime(r.ts))}</td>
+          ${cell(r.public.v4, older && !older.error ? older.public.v4 : undefined)}${cell(r.public.v6, older && !older.error ? older.public.v6 : undefined)}
+          ${cell(lanTxt(r), older && !older.error ? lanTxt(older) : undefined)}</tr>`;
+      }).join("")}</table></div>`;
+  } else if (st.count) {
+    html += `<form id="f-ipw-open" class="row"><input class="grow" type="password" name="key" placeholder="IP-watch key" autocomplete="off" required>
+      <button class="btn primary">Show</button></form>`;
+  }
+  html += err;
+  html += `<p style="margin:12px 0 0"><button type="button" class="linkish small" id="ipw-keys">${W.keys ? "Hide key settings" : "Key settings…"}</button></p>`;
+  if (W.keys) {
+    html += `<h3>Change the key</h3><p class="small muted" style="margin:0 0 6px">Same records, new key (for every server).</p>
+      <form id="f-ipw-key" class="row"><input class="grow" type="password" name="old_key" placeholder="Current key" autocomplete="off" required>
+        <input class="grow" type="password" name="new_key" placeholder="New key (${min}+ characters)" minlength="${min}" autocomplete="new-password" required>
+        <input class="grow" type="password" name="new_key2" placeholder="New key again" autocomplete="new-password" required>
+        <button class="btn">Change</button></form>
+      <h3>Forgot the key?</h3><p class="small muted" style="margin:0 0 6px">Reset deletes the key and the IP history of every server (it can't be opened without the key anyway). Then choose a new key; servers send their current addresses again.</p>
+      <button class="btn small danger" id="ipw-reset">Reset IP watch</button>`;
+  }
+  return html + `</div>`;
+}
+async function loadIpWatch(id) {
+  try { S.ipw = { server: id, status: await api(`/servers/${encodeURIComponent(id)}/ipwatch`), records: null, keys: S.ipw && S.ipw.keys, error: "" }; }
+  catch (e) { toast(e.message); }
+}
+
 async function loadAccess(id) {
   try { S.access = { server: id, ...(await api(`/servers/${encodeURIComponent(id)}/access`)) }; }
   catch (e) { toast(e.message); }
 }
 
 async function openServer(id) {
-  S.detail = id; S.hover = null; S.access = null;
+  S.detail = id; S.hover = null; S.access = null; S.ipw = null;
   render();
   window.scrollTo(0, 0);
-  if (S.me.is_owner) loadAccess(id).then(render);
+  if (S.me.is_owner) { loadAccess(id).then(render); loadIpWatch(id).then(render); }
   try { const r = await api(`/servers/${encodeURIComponent(id)}/history`); S.history.set(id, r.history); }
   catch (e) { toast(e.message); }
   render();
@@ -869,6 +929,49 @@ function renderEdit(a) {
   </form>`;
 }
 
+function bindIpWatch() {
+  const W = S.ipw;
+  if (!W) return;
+  const sid = encodeURIComponent(W.server);
+  // the form is emptied at once: the key doesn't stay on the page (live updates re-render it meanwhile)
+  const run = async (form, fn) => {
+    const v = form ? Object.fromEntries(new FormData(form)) : {};
+    if (form) { form.reset(); form.querySelector("button").disabled = true; }
+    W.error = "";
+    try { await fn(v); } catch (e) { W.error = e.message; }
+    render();
+  };
+  const setup = $("#f-ipw-setup");
+  if (setup) setup.onsubmit = (e) => { e.preventDefault(); run(setup, async (v) => {
+    if (v.key !== v.key2) throw new Error("The two keys are not the same");
+    await api("/ipwatch/setup", { method: "POST", body: { key: v.key } });
+    W.status = await api(`/servers/${sid}/ipwatch`); toast("IP watch is on");
+  }); };
+  const op = $("#f-ipw-open");
+  if (op) op.onsubmit = (e) => { e.preventDefault(); run(op, async (v) => {
+    W.records = (await api(`/servers/${sid}/ipwatch`, { method: "POST", body: { key: v.key } })).records;
+    W.status = await api(`/servers/${sid}/ipwatch`);
+  }); };
+  const lock = $("#ipw-lock");
+  if (lock) lock.onclick = () => { W.records = null; render(); };
+  const keys = $("#ipw-keys");
+  if (keys) keys.onclick = () => { W.keys = !W.keys; W.error = ""; render(); };
+  const ck = $("#f-ipw-key");
+  if (ck) ck.onsubmit = (e) => { e.preventDefault(); run(ck, async (v) => {
+    if (v.new_key !== v.new_key2) throw new Error("The two new keys are not the same");
+    await api("/ipwatch/key", { method: "POST", body: { old_key: v.old_key, new_key: v.new_key } });
+    W.keys = false; toast("Key changed — use the new one from now on");
+  }); };
+  const rs = $("#ipw-reset");
+  if (rs) rs.onclick = () => {
+    if (!confirm("Reset IP watch?\n\nThe key and the IP history of EVERY server are deleted for good. Servers keep running; after you choose a new key they send their current addresses again.")) return;
+    run(null, async () => {
+      await api("/ipwatch/reset", { method: "POST", body: { confirm: true } });
+      W.records = null; W.keys = false; W.status = await api(`/servers/${sid}/ipwatch`); toast("IP watch reset");
+    });
+  };
+}
+
 // ---------------------------------------------------------------- render + events
 let renderPending = false;
 function renderLater() {
@@ -984,7 +1087,8 @@ function bindApp() {
     render();
   }));
   const back = $("[data-back]");
-  if (back) back.onclick = () => { S.detail = null; S.hover = null; $("#tip").hidden = true; render(); };
+  if (back) back.onclick = () => { S.detail = null; S.hover = null; S.ipw = null; $("#tip").hidden = true; render(); };
+  bindIpWatch();
   const ad = $("#added-done");
   if (ad) ad.onclick = () => { S.added = null; render(); };
 

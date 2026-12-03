@@ -10,6 +10,7 @@ import { WebSocketServer } from "ws";
 import { KINDS } from "./events.js";
 import { MIN_PASSWORD, ROLE_LABEL, tgName, verifyTelegramLogin } from "./accounts.js";
 import { validateInitData } from "./telegramAuth.js";
+import { MIN_KEY } from "./ipwatch.js";
 
 const COOKIE = "wd_session";
 
@@ -335,6 +336,61 @@ export function createPortal({ app, cfg, monitor, notifier, events, accounts, no
     monitor.removeServer(s.id); // its broadcast also drops it from every account
     audit(req.who, `${req.who.name} removed server ${s.name}`);
     res.json({ ok: true });
+  }));
+
+  // ---------------------------------------------------------------- IP watch (owners, with the IP-watch key)
+  // Sub servers send their addresses encrypted for a key pair whose private half only the owners'
+  // key unlocks (ipwatch.js). Every view needs the key again; it's used for that request only.
+  const ipw = () => {
+    if (!monitor.ipwatch) throw fail(503, "IP watch is not available");
+    return monitor.ipwatch;
+  };
+  const attemptKeys = (req) => [`who:${req.who.accountId || req.who.tgUserId || req.who.telegramId || req.who.name}`, `ip:${ipOf(req)}`];
+  const keyStatus = () => {
+    const k = ipw().keyRecord;
+    return { configured: Boolean(k), created: k?.created || null, changed: k?.changed || null, min_key: MIN_KEY };
+  };
+  /** run fn; a wrong key goes into the activity log */
+  const withKey = async (req, what, fn) => {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e.status === 403 || e.status === 429) audit(req.who, `${req.who.name} entered a wrong IP-watch key (${what})`);
+      throw e;
+    }
+  };
+
+  app.get("/api/web/ipwatch", auth, ownerOnly, router(async (req, res) => res.json(keyStatus())));
+
+  app.post("/api/web/ipwatch/setup", auth, ownerOnly, router(async (req, res) => {
+    await ipw().setup(req.body?.key);
+    audit(req.who, `${req.who.name} turned on IP watch (set the key)`);
+    res.json(keyStatus());
+  }));
+
+  app.post("/api/web/ipwatch/key", auth, ownerOnly, router(async (req, res) => {
+    await withKey(req, "changing the key", () => ipw().changeKey(req.body?.old_key, req.body?.new_key, attemptKeys(req)));
+    audit(req.who, `${req.who.name} changed the IP-watch key`);
+    res.json(keyStatus());
+  }));
+
+  app.post("/api/web/ipwatch/reset", auth, ownerOnly, router(async (req, res) => {
+    if (req.body?.confirm !== true) throw fail(400, "Confirm the reset");
+    ipw().reset();
+    audit(req.who, `${req.who.name} reset IP watch: key and every IP record deleted`);
+    res.json(keyStatus());
+  }));
+
+  app.get("/api/web/servers/:id/ipwatch", auth, ownerOnly, router(async (req, res) => {
+    const s = serverOr404(req);
+    res.json({ ...keyStatus(), ...ipw().stats(s.id) });
+  }));
+
+  app.post("/api/web/servers/:id/ipwatch", auth, ownerOnly, router(async (req, res) => {
+    const s = serverOr404(req);
+    const records = await withKey(req, s.name, () => ipw().read(s.id, req.body?.key, attemptKeys(req)));
+    audit(req.who, `${req.who.name} opened the IP history of ${s.name}`, s);
+    res.json({ records });
   }));
 
   // update the main server itself (it restarts if its code changed)

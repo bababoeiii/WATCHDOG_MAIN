@@ -1,5 +1,6 @@
 // HTTP: the sub-server API, and the website (portal.js) — which is also the Telegram Mini App.
 import http from "node:http";
+import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
@@ -27,7 +28,9 @@ export function createServer(cfg, monitor, notifier, updateMain, portalDeps = nu
   app.post("/api/agent/report", agentAuth, (req, res) => {
     if (!req.body || typeof req.body !== "object") return res.status(422).json({ error: "JSON body required" });
     const { update } = monitor.handleReport(req.server, req.body);
-    res.json({ ok: true, id: req.server.id, name: req.server.name, update });
+    // the address the report came from: behind Cloudflare its header, else nginx's (trust proxy)
+    const ipwatch = monitor.ipwatchInfo(net.isIP(req.get("cf-connecting-ip") || "") ? req.get("cf-connecting-ip") : req.ip);
+    res.json({ ok: true, id: req.server.id, name: req.server.name, update, ...(ipwatch ? { ipwatch } : {}) });
   });
 
   app.post("/api/agent/goodbye", agentAuth, (req, res) => {

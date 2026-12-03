@@ -12,6 +12,7 @@ import { EventLog } from "./events.js";
 import { importLegacyFiles, PgBackend, safeUrl } from "./db.js";
 import { Accounts } from "./accounts.js";
 import { createMailer } from "./mailer.js";
+import { IpWatch } from "./ipwatch.js";
 
 const APP_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const cfg = loadConfig();
@@ -47,6 +48,7 @@ function notify(text, important = false, meta = {}) {
 }
 const accounts = new Accounts(store, cfg, createMailer(cfg));
 const monitor = new Monitor(cfg, store, notify, (msg) => broadcast(msg));
+monitor.ipwatch = new IpWatch(store);
 // staff and users linked to Telegram get the notifications of their servers (unless they /mute)
 notifier.audience = () =>
   accounts.all()

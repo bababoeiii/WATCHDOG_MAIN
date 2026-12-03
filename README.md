@@ -38,6 +38,7 @@ sub servers report metrics with a per-server token, and the main server tells th
 | CPU / RAM / disk / temperature over the limit | ⚠️ alert … then ✅ resolved (two-socket machines: per CPU, "CPU 2") |
 | a server installed a new version | ⬆️ updated `abc1234` → `def5678` |
 | an update failed (and was rolled back) | ❗ update failed + reason |
+| a server's public IP changed (IP watch on) | 🌐 public IP changed — without the address |
 | every 6 h | 🩺 health report (silent) |
 
 > Run the main server on a machine that is **not** one of the sub servers (a small VPS is enough).
@@ -219,6 +220,34 @@ view-only. (The only action that reaches a sub server is "update the agent from 
   10 failed logins per username or IP lock that for 15 minutes; the session cookie is `HttpOnly`,
   `SameSite=Lax` and `Secure` over HTTPS; changes must be JSON from the same site.
 
+## IP watch (encrypted IP history)
+
+Each sub server records its **public IPv4 / IPv6** and its **LAN IPv4 addresses** (per network interface)
+whenever they change. Only owners can see them, and only with the **IP-watch key**:
+
+- **Turn it on:** an owner opens any server on the website → *IP watch* → chooses a key (12+ characters).
+  From then on every sub server (agent with IP watch) sends its addresses with its next report, and again
+  on each change.
+- **View:** the server's page → *IP watch* → enter the key → the history (newest first, changes highlighted).
+  The key is needed every time; it locks again when you leave the page. Each view is in *Activity*.
+- **Notification:** when a server's **public** IP changes, Telegram gets "🌐 … public IP changed" — without the
+  address. LAN changes are only recorded.
+- **Change the key** (*Key settings…*): the records stay. **Forgot it?** *Reset* deletes the key and every
+  record (nobody can open them any more), then choose a new key.
+
+How it's protected:
+
+- Sub servers encrypt each record themselves with the IP-watch **public** key (X25519 + AES-256-GCM).
+  The main server and PostgreSQL only ever hold the encrypted records: the database (or a backup of it)
+  alone shows nothing.
+- The matching private key is stored only encrypted with the owners' key (scrypt + AES-256-GCM).
+  The key itself is stored nowhere. When an owner views, the main server unlocks it for that one request.
+- 5 wrong keys lock an account / address out for 15 minutes; wrong keys are in *Activity*.
+- The public IP comes from the address the main server sees the reports come from (also behind
+  Cloudflare), plus `api.ipify.org` / `api6.ipify.org` for the other protocol (every 10 minutes; see the
+  sub server's README). Note: nginx's own access log on the main server still has the address each
+  report came from, as for any website.
+
 ## Control command (on the main server)
 
 The installer adds `watchdog-main` (a link to `control.sh`):
@@ -304,13 +333,15 @@ TEST_DATABASE_URL=postgres://watchdog:PASSWORD@127.0.0.1:5432/watchdog_test npm 
   The live connection sends the login as its first message, so it never appears in URLs or nginx logs.
 - Everything a sub server reports is checked and normalised on the main server (numbers stay numbers, text is
   length-limited and escaped), so even a compromised sub server can't inject anything into the dashboard.
+- IP watch: addresses are encrypted on the sub server; only the owners' key opens them (see *IP watch*).
 - Auto-update runs whatever is pushed to the branch, so protect the branch on GitHub (who can push).
 
 ## Layout
 
 ```
 src/        index, server, monitor, bot, notifier, telegramAuth, store, format, config, updater,
-            portal (website API), accounts (logins, 2FA), events (notification log), mailer, db (PostgreSQL)
+            portal (website API), accounts (logins, 2FA), events (notification log), mailer, db (PostgreSQL),
+            ipwatch (encrypted IP history)
 public/     portal.html (the website, at / and /app/ — also the Telegram Mini App)
 scripts/    setup.js (npm run setup) · nginx.js (npm run nginx [--apply|--remove] → aaPanel site config)
 control.sh  watchdog-main start|restart|reload|test|health · scripts/check.js (the self-check)

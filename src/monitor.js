@@ -61,6 +61,7 @@ export class Monitor {
     this.store = store;
     this.notify = notify;
     this.broadcast = broadcast;
+    this.ipwatch = null; // IpWatch (ipwatch.js), set by index.js
     this.startedAt = nowSec();
     this.runtime = new Map(); // id -> { history: [], alerts: {} }
     this.updater = null; // the main server's own Updater (set in index.js) — knows the latest commit
@@ -318,11 +319,18 @@ export class Monitor {
     return token;
   }
 
+  /** For a sub server's report answer: the IP-watch public key and the address its report came from. */
+  ipwatchInfo(seenIp) {
+    const k = this.ipwatch?.publicInfo();
+    return k ? { ...k, seen: String(seenIp || "").replace(/^::ffff:/, "").slice(0, 64) } : null;
+  }
+
   removeServer(id) {
     const s = this.get(id);
     if (!s) return false;
     if (s.tokenHash) this.byToken.delete(s.tokenHash);
     delete this.store.servers[id];
+    this.ipwatch?.removeServer(id);
     this.runtime.delete(id);
     this.store.save();
     this.broadcast({ type: "removed", id });
@@ -432,9 +440,15 @@ export class Monitor {
     s.pendingUpdate = false;
     if (inRun) this.followRun(run, inRun, version, update, now);
 
+    // IP watch: an encrypted record when this server's addresses changed (only the owners' key opens it)
+    const ip = raw?.ipwatch && this.ipwatch ? this.ipwatch.add(s.id, raw.ipwatch, now) : null;
+    if (ip?.publicChanged) {
+      this.notify(`🌐 ${nameHtml(s)}: <b>public IP changed</b>\nSee the website → the server → IP watch (needs the key)`, false, { server: s, kind: "ip_change" });
+    }
+
     const alertsChanged = this.evaluateAlerts(s, now);
     // status/version/flag changes are saved right away; plain metrics at most once a minute
-    const important = prevStatus !== "online" || rebooted || versionChanged || update || alertsChanged;
+    const important = prevStatus !== "online" || rebooted || versionChanged || update || alertsChanged || Boolean(ip);
     this.store.save(important ? 1000 : ROUTINE_SAVE_MS);
     this.broadcast({ type: "update", server: this.summary(s), point: rt.history[rt.history.length - 1] });
     return { update };
