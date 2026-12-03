@@ -107,8 +107,12 @@ pre { background: var(--page); border-radius: 9px; padding: 10px; white-space: p
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 600; padding: 6px 8px; }
 td { padding: 9px 8px; border-top: 1px solid var(--line); vertical-align: top; }
-.checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px 12px; margin: 4px 0; }
-.checks label { display: flex; gap: 6px; align-items: center; font-size: 14px; }
+.checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 2px 14px; margin: 4px 0 8px; }
+.checks label { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; min-width: 0; padding: 4px 0; cursor: pointer; }
+.checks label input { flex: none; margin: 2px 0 0; }
+.checks label span { min-width: 0; overflow-wrap: anywhere; } /* long server names wrap instead of running into the next one */
+.fields { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: flex-end; } /* side by side when there's room, else one per line */
+.fields > label.field { flex: 1 1 220px; min-width: 0; }
 .edit { background: var(--page); border-radius: 10px; padding: 10px 12px; margin: 4px 0 8px; }
 .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--text); color: var(--card);
   padding: 9px 14px; border-radius: 10px; font-size: 14px; z-index: 9; max-width: 90vw; }
@@ -882,18 +886,19 @@ const ROLE = { owner: "Owner", staff: "Staff", user: "User" };
 const ROLE_HELP = { owner: "every server, accounts, activity", staff: "assigned servers; can add servers", user: "assigned servers, read only" };
 function serverChecks(name, selected) {
   if (!S.accountServers.length) return `<p class="small muted">No servers yet.</p>`;
-  return `<div class="checks">${S.accountServers.map((s) => `<label><input type="checkbox" name="${name}" value="${esc(s.id)}" ${selected.includes(s.id) ? "checked" : ""}> ${esc(s.name)}</label>`).join("")}</div>`;
+  return `<div class="checks">${S.accountServers.map((s) => `<label><input type="checkbox" name="${name}" value="${esc(s.id)}" ${selected.includes(s.id) ? "checked" : ""}><span>${esc(s.name)}</span></label>`).join("")}</div>`;
 }
 function renderAccounts() {
   if (!S.accounts) return `<div class="card muted">Loading…</div>`;
   const nameOf = new Map(S.accountServers.map((s) => [s.id, s.name]));
   let html = `<div class="card"><h2>New account</h2>
     <form id="f-new">
-      <div class="row"><label class="field grow"><span>Username</span><input type="text" name="username" autocapitalize="none" maxlength="32" required></label>
+      <div class="fields"><label class="field"><span>Username</span><input type="text" name="username" autocapitalize="none" maxlength="32" required></label>
       <label class="field"><span>Role</span><select name="role">${["user", "staff", "owner"].map((r) => `<option value="${r}">${ROLE[r]} — ${ROLE_HELP[r]}</option>`).join("")}</select></label></div>
       <span class="small muted">Servers it can see (owners see all)</span>${serverChecks("servers", [])}
-      <div class="row"><label class="field grow"><span>E-mail (optional, for e-mail codes)</span><input type="email" name="email"></label>
-      <label class="field grow"><span>Telegram ID (optional, allows "Log in with Telegram")</span><input type="text" name="telegram_id" inputmode="numeric"></label></div>
+      <div class="fields"><label class="field"><span>E-mail (optional)</span><input type="email" name="email"></label>
+      <label class="field"><span>Telegram ID (optional)</span><input type="text" name="telegram_id" inputmode="numeric"></label></div>
+      <p class="small muted" style="margin:0 0 10px">E-mail: for login codes by e-mail. Telegram ID: logs in with Telegram, opens the website in Telegram and uses the bot (with this account's role and servers).</p>
       <button class="btn primary">Create and get invite link</button></form>
     ${S.created ? `<div style="margin-top:12px"><p class="ok">✅ Send this link to <b>${esc(S.created.username)}</b>. It works once, for 48 hours; they set their password and second step there.</p>${copyBox(S.created.url)}<button class="btn small" id="created-done">Done</button></div>` : ""}
   </div>`;
@@ -917,9 +922,9 @@ function renderAccounts() {
 function renderEdit(a) {
   const self = a.id === S.me.self_id;
   return `<form class="edit" id="f-edit" data-id="${esc(a.id)}">
-    <div class="row"><label class="field"><span>Role</span><select name="role" ${self ? "disabled" : ""}>${["user", "staff", "owner"].map((r) => `<option value="${r}" ${a.role === r ? "selected" : ""}>${ROLE[r]}</option>`).join("")}</select></label>
-      <label class="field grow"><span>E-mail</span><input type="email" name="email" value="${esc(a.email || "")}"></label>
-      <label class="field grow"><span>Telegram ID</span><input type="text" name="telegram_id" inputmode="numeric" value="${esc(a.telegram_id ?? "")}"></label></div>
+    <div class="fields"><label class="field"><span>Role</span><select name="role" ${self ? "disabled" : ""}>${["user", "staff", "owner"].map((r) => `<option value="${r}" ${a.role === r ? "selected" : ""}>${ROLE[r]}</option>`).join("")}</select></label>
+      <label class="field"><span>E-mail</span><input type="email" name="email" value="${esc(a.email || "")}"></label>
+      <label class="field"><span>Telegram ID</span><input type="text" name="telegram_id" inputmode="numeric" value="${esc(a.telegram_id ?? "")}"></label></div>
     <span class="small muted">Servers</span>${serverChecks("servers", a.servers)}
     <div class="row" style="margin-top:8px"><button class="btn primary">Save</button>
       ${self ? `<span class="small muted">You can't change your own role, disable, reset or delete yourself.</span>` : `
@@ -976,41 +981,64 @@ function bindIpWatch() {
 let renderPending = false;
 function renderLater() {
   if (renderPending) return;
-  // A re-render would close a dropdown that is open (live data arrives every few seconds):
-  // wait until the user is done with it.
-  const a = document.activeElement;
-  if (a && a.tagName === "SELECT") {
-    renderPending = true;
-    a.addEventListener("blur", () => { renderPending = false; renderLater(); }, { once: true });
-    return;
-  }
   renderPending = true;
   requestAnimationFrame(() => { renderPending = false; render(); });
 }
+
+/**
+ * The field the user is in (typing, an open dropdown), and its counterpart in the new markup.
+ * Fields are found by their form's id + name, or by their own id.
+ */
+function focusedField(root, fresh) {
+  const el = document.activeElement;
+  if (!el || !root.contains(el) || !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return null;
+  let twin = null;
+  if (el.form && el.form.id && el.name) twin = fresh.querySelector(`form#${CSS.escape(el.form.id)} [name="${CSS.escape(el.name)}"]`);
+  else if (el.id) twin = fresh.querySelector(`#${CSS.escape(el.id)}`);
+  return twin && twin.tagName === el.tagName && twin.type === el.type ? { el, twin } : null;
+}
+/**
+ * Put the new markup in place but leave the focused field itself untouched (no lost focus, caret,
+ * IME composition or open dropdown): along the path from root down to it, every other node is
+ * replaced by the new one and each container on the path takes the new attributes.
+ */
+function patchAround(live, fresh, el, twin) {
+  const childOf = (parent, node) => { while (node.parentNode !== parent) node = node.parentNode; return node; };
+  const a = childOf(live, el), b = childOf(fresh, twin);
+  const newBefore = [], newAfter = [];
+  let seen = false;
+  for (const n of [...fresh.childNodes]) { if (n === b) seen = true; else (seen ? newAfter : newBefore).push(n); }
+  for (const n of [...live.childNodes]) if (n !== a) n.remove();
+  for (const n of newBefore) live.insertBefore(n, a);
+  for (const n of newAfter) live.appendChild(n);
+  if (a === el) return;
+  for (const at of [...a.attributes]) if (!b.hasAttribute(at.name)) a.removeAttribute(at.name);
+  for (const at of [...b.attributes]) if (a.getAttribute(at.name) !== at.value) a.setAttribute(at.name, at.value);
+  patchAround(a, b, el, twin);
+}
+
 function render() {
   const root = $("#root");
-  // keep what the user is typing in forms that a live update re-renders
-  const active = document.activeElement;
-  const keep = active && active.form && active.form.id && active.name ? { form: active.form.id, name: active.name, value: active.value, start: active.selectionStart } : null;
+  // keep what the user typed in other fields of forms that a live update re-renders
   const formVals = {};
   for (const f of root.querySelectorAll("form[id]")) formVals[f.id] = [...f.elements].filter((el) => el.name && el.type !== "checkbox").map((el) => [el.name, el.value]);
   const checks = {};
   for (const f of root.querySelectorAll("form[id]")) checks[f.id] = [...f.querySelectorAll("input[type=checkbox]")].map((el) => [el.name, el.value, el.checked]);
 
-  if (S.invite) root.innerHTML = renderInvite();
-  else if (!S.me) root.innerHTML = renderLogin();
-  else root.innerHTML = renderApp();
+  const fresh = document.createElement("div");
+  fresh.innerHTML = S.invite ? renderInvite() : !S.me ? renderLogin() : renderApp();
+  const focus = focusedField(root, fresh);
+  if (focus) patchAround(root, fresh, focus.el, focus.twin); // the field being typed in stays as it is
+  else root.replaceChildren(...fresh.childNodes);
 
   for (const [id, vals] of Object.entries(formVals)) {
     const f = document.getElementById(id);
     if (!f || id === "f-login" || id === "f-code" || id === "f-invite") continue;
-    for (const [n, v] of vals) if (f.elements[n] && f.elements[n].value !== undefined && f.elements[n].type !== "submit") f.elements[n].value = v;
+    for (const [n, v] of vals) {
+      const el = f.elements[n];
+      if (el && el !== focus?.el && el.value !== undefined && el.type !== "submit") el.value = v;
+    }
     for (const [n, v, c] of checks[id] || []) { const el = f.querySelector(`input[type=checkbox][name="${n}"][value="${CSS.escape(v)}"]`); if (el) el.checked = c; }
-  }
-  if (keep) {
-    const f = document.getElementById(keep.form);
-    const el = f && f.elements[keep.name];
-    if (el && el.focus) { el.focus(); try { el.setSelectionRange(keep.start, keep.start); } catch { /* not a text input */ } }
   }
   if (S.invite) bindInvite();
   else if (!S.me) bindLogin();
